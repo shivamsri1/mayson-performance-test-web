@@ -1,0 +1,30 @@
+# Python compilation artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment & local credentials
+.env
+config/*.env
+
+# Data files (contain credentials)
+data/users.json
+data/collections.json
+
+# Virtual Environment
+venv/
+.venv/
+env/
+
+# Test reports and outputs
+reports/
+logs/
+
+# IDE
+.vscode/
+.idea/
+
+# OS and system files
+.DS_Store
+Thumbs.db

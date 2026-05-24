@@ -1,0 +1,7 @@
+# Locust Exporter Config
+locust:
+  host: "http://locust-master:8089"
+  timeout: "5s"
+prometheus:
+  port: 9646
+  path: "/metrics"
