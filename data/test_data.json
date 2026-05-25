@@ -1,9 +1,0 @@
-{
-  "test_environment": "development",
-  "default_think_time_min": 1,
-  "default_think_time_max": 3,
-  "database_defaults": {
-    "database_name": "shivam_test",
-    "database_username": "shivam"
-  }
-}

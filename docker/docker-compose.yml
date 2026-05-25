@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   locust-master:
     build:
@@ -10,7 +8,7 @@ services:
       - "8089:8089"
     volumes:
       - ../:/app
-    command: --master -H https://cc1fbde45ead-in-south-01.mayson.dev
+    command: ["--master", "-H", "https://cc1fbde45ead-in-south-01.mayson.dev", "-f", "locustfile.py"]
 
   locust-worker:
     build:
@@ -18,7 +16,7 @@ services:
       dockerfile: docker/Dockerfile
     volumes:
       - ../:/app
-    command: --worker --master-host=locust-master
+    command: ["--worker", "--master-host=locust-master"]
     depends_on:
       - locust-master
 
@@ -29,13 +27,3 @@ services:
       - "9090:9090"
     volumes:
       - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-
-  # Optional Locust exporter if scraping directly from Web UI metrics is desired
-  locust-exporter:
-    image: containersol/locust_exporter:v0.6.0
-    container_name: locust-exporter
-    ports:
-      - "9646:9646"
-    command: -locust.uri=http://locust-master:8089
-    depends_on:
-      - locust-master

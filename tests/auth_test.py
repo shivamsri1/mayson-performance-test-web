@@ -18,6 +18,28 @@ class LoginOnlySequence(SequentialTaskSet):
         email, password = token_manager.assign_account()
         self.user_data = {"email_id": email, "password": password}
         logger.info(f"Opened session for user: {self.user_data['email_id']}")
+        
+        # Try to use cached token first (major optimization)
+        cached_token, workspace_id = token_manager.get_cached_token(email)
+        if cached_token:
+            logger.info(f"Using cached token for: {email}")
+            self.user_state["token"] = cached_token
+            self.user_state["user_email"] = email
+            self.user_state["using_cached_token"] = True
+            
+            # Try to get workspace_id if cached
+            if workspace_id:
+                self.user_state["workspace_id"] = workspace_id
+            else:
+                # Fetch workspace details if not in cache
+                fetch_user_details(self.client, self.user_state)
+                if self.user_state.get("workspace_id"):
+                    # Update cached token with workspace_id
+                    token_manager.cache_token(email, cached_token, self.user_state["workspace_id"])
+            return
+        
+        # No valid cached token, proceed with login
+        self.user_state["using_cached_token"] = False
 
     def on_stop(self):
         self.user_state.clear()
@@ -25,6 +47,10 @@ class LoginOnlySequence(SequentialTaskSet):
 
     @task
     def step_1_login(self):
+        # Skip login if using cached token
+        if self.user_state.get("using_cached_token"):
+            logger.info(f"Skipping login - using cached token for {self.user_data['email_id']}")
+            return
         perform_login(self.client, self.user_state, self.user_data["email_id"], self.user_data["password"])
 
 def perform_login(client, user_state, email, password):
@@ -63,14 +89,15 @@ def perform_login(client, user_state, email, password):
             user_state["token"] = token
             user_state["user_email"] = email
             
-            # Cache token for future use
-            token_manager.cache_token(email, token)
+            # Fetch user details to get workspace_id
+            fetch_user_details(client, user_state)
+            
+            # Cache token with workspace_id for future use
+            workspace_id = user_state.get("workspace_id")
+            token_manager.cache_token(email, token, workspace_id)
             
             logger.info("Login successful")
             response.success()
-            
-            # Fetch user details to get workspace_id
-            fetch_user_details(client, user_state)
         else:
             logger.error(f"Login failed: {response.text}")
             response.failure(f"Login Failed with status {response.status_code}")

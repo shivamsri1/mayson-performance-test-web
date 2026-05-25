@@ -1,42 +1,275 @@
 # Framework Guide
 
-This document explains the internal architectural decisions and code organization of the Mayson API Performance Testing Framework.
+Detailed explanation of the Mayson Performance Testing Framework architecture and components.
 
-## Folder Structure & Separation of Concerns
+---
 
-The framework isolates components so junior QA engineers can easily scale and modify specific layers without impacting the runner engine:
+## Architecture Overview
+
+The framework follows a **layered architecture** with clear separation of concerns:
 
 ```
-mayson-performance-test1/
-├── apis/            # Defines strictly API url pathing (Endpoints class)
-├── payloads/        # Simple functions generating JSON body objects
-├── tests/           # Executable test modules (auth, collections, crud, deployments)
-├── utils/           # Helper scripts (Headers, CSV parsing, data structures)
-└── data/            # JSON and test fixtures
+locustfile.py (Entry Point)
+    ↓
+tests/ (Test Sequences)
+    ↓
+payloads/ (Request Builders)
+    ↓
+apis/endpoints.py (URL Definitions)
+    ↓
+utils/ (Helpers & Managers)
+    ↓
+config/ (Settings)
 ```
 
-### 1. Centralized API Path Routing (`apis/endpoints.py`)
-URLs should never be hardcoded inside standard requests. They must be registered as string variables or dynamic formatter parameters:
+---
+
+## Core Components
+
+### 1. locustfile.py (Entry Point)
+
+The main Locust file defines `HttpUser` classes that simulate virtual users.
+
+**Available Test Classes:**
+
+| Class | Task Set | Purpose |
+|-------|----------|---------|
+| `MaysonFullFlowTest` | `APIWorkflowSequence` | Complete E2E workflow |
+| `MaysonLoginOnlyTest` | `LoginOnlySequence` | Auth testing only |
+| `MaysonCollectionTest` | `CollectionSequence` | Collection APIs |
+| `MaysonCrudTest` | `CrudSequence` | CRUD operations |
+| `MaysonDeploymentTest` | `DeploymentSequence` | Deployment APIs |
+
+### 2. tests/ (Test Sequences)
+
+Each test file contains a `SequentialTaskSet` that defines the API workflow:
+
 ```python
-WORKSPACE = "/sigma/api/v1/workspace/{workspace_id}"
+from locust import SequentialTaskSet, task
+
+class LoginOnlySequence(SequentialTaskSet):
+    def on_start(self):      # Called when user starts
+        self.login()
+    
+    @task
+    def login(self):         # Individual API task
+        ...
 ```
 
-### 2. Isolated Payloads (`payloads/`)
-Payload generation functions should only prepare standard dictionaries. Avoid dynamic logical branching or importing standard library dependencies inside this layer:
+**Task Execution Order:**
+1. `on_start()` - Initialize user session
+2. `@task` decorated methods - Executed in order
+3. `on_stop()` - Cleanup when user ends
+
+### 3. payloads/ (Request Builders)
+
+Factory functions that return properly formatted request bodies:
+
 ```python
 def get_login_payload(email, password):
     return {
         "email_id": email,
-        "password": password
+        "password": password,
+        "source": "performance_test"
     }
 ```
 
-### 3. Modular Tests (`tests/`)
-Each file focuses on a distinct application feature (e.g. `crud_test.py` strictly tests CRUD endpoints). These files export simple functions taking `client` (representing Locust HttpUser instance) and `user_state` dictionary:
+**Available Payloads:**
+- `auth_payloads.py` - Login, logout payloads
+- `collection_payloads.py` - Collection CRUD payloads
+- `crud_payloads.py` - CRUD entity payloads
+- `deployment_payloads.py` - Deployment payloads
+
+### 4. apis/endpoints.py
+
+Centralized API endpoint definitions:
+
 ```python
-def create_collection(client, user_state):
-    ...
+class Endpoints:
+    LOGIN = "/api/auth/login"
+    WORKSPACE = "/api/workspace"
+    CREATE_COLLECTION = "/api/collections"
 ```
 
-### 4. Dynamic Variable Handlers (`utils/auth.py`)
-Authentication validation and dynamic metadata extraction should be modularly decoupled into standard helper utilities.
+### 5. utils/ (Utilities)
+
+| Module | Purpose |
+|--------|---------|
+| `token_manager.py` | Round-robin account assignment + token caching |
+| `headers.py` | HTTP header construction |
+| `helpers.py` | User data loading, common functions |
+| `logger.py` | Structured logging |
+
+---
+
+## Key Features
+
+### Token Management
+
+The `TokenManager` singleton handles:
+- **Account Assignment** - Round-robin distribution to virtual users
+- **Token Caching** - Reuses valid tokens to reduce auth calls
+- **Workspace ID Tracking** - Maintains context across requests
+
+```python
+# Each virtual user gets dedicated account
+email, password = token_manager.assign_account()
+
+# Cache successful auth for reuse
+token_manager.cache_token(email, token, workspace_id)
+
+# Retrieve cached token
+token, workspace_id = token_manager.get_cached_token(email)
+```
+
+### Sequential Task Sets
+
+Tests use `SequentialTaskSet` to ensure deterministic execution order:
+
+```python
+class CollectionSequence(SequentialTaskSet):
+    @task(1)
+    def login(self): ...      # Runs first
+    
+    @task(2)
+    def create_workspace(self): ...  # Runs second
+    
+    @task(3)
+    def create_collection(self): ...  # Runs third
+```
+
+### Data-Driven Testing
+
+Users are loaded from `data/users.json`:
+
+```python
+[
+  {
+    "email_id": "user1@mayson.dev",
+    "password": "password123"
+  }
+]
+```
+
+---
+
+## Configuration
+
+### Environment Selection
+
+```bash
+# Windows PowerShell
+$env:ENV="prod"
+
+# Linux/Mac
+export ENV=prod
+
+# Or inline
+$env:ENV="prod"; locust -f locustfile.py
+```
+
+### settings.py Logic
+
+```python
+env_type = os.getenv("ENV", "prod").lower()
+
+if env_type == "dev":
+    load_dotenv('config/dev.env')   # Development settings
+else:
+    load_dotenv('config/prod.env')  # Production settings
+```
+
+---
+
+## Extending the Framework
+
+### Adding a New Test Sequence
+
+1. **Create payload builder** in `payloads/`:
+```python
+# payloads/new_payloads.py
+def get_new_entity_payload(name):
+    return {"name": name, "type": "test"}
+```
+
+2. **Create test sequence** in `tests/`:
+```python
+# tests/new_test.py
+from locust import SequentialTaskSet, task
+
+class NewSequence(SequentialTaskSet):
+    @task
+    def create_entity(self):
+        self.client.post("/api/entities", json=get_new_entity_payload("test"))
+```
+
+3. **Register in locustfile.py**:
+```python
+from tests.new_test import NewSequence
+
+class MaysonNewTest(HttpUser):
+    tasks = [NewSequence]
+```
+
+### Adding New API Endpoints
+
+Update `apis/endpoints.py`:
+```python
+class Endpoints:
+    # Existing...
+    NEW_ENDPOINT = "/api/v2/new"
+```
+
+---
+
+## Request Flow Example
+
+```
+1. Virtual User Starts
+   ↓
+2. on_start() - Get assigned account
+   ↓
+3. Check token cache
+   ├─ Token valid → Use cached token
+   └─ No token → Call login API
+   ↓
+4. Execute task sequence
+   ↓
+5. Cache response data (token, workspace_id, etc.)
+   ↓
+6. on_stop() - Cleanup
+```
+
+---
+
+## Error Handling
+
+The framework handles common failures:
+
+- **Auth failures** - Retries with fresh login
+- **Network errors** - Locust automatic retries
+- **Timeout errors** - Configurable in settings
+
+Failed requests are logged to `reports/csv/` with:
+- Timestamp
+- Request details
+- Error response
+- Stack trace (if applicable)
+
+---
+
+## Performance Considerations
+
+### Token Caching
+- Default TTL: 3600 seconds (1 hour)
+- Reduces auth API calls by ~90%
+- Each user gets dedicated account
+
+### User Distribution
+- Round-robin assignment
+- Prevents token collision
+- Maximizes test coverage
+
+### Parallel Execution
+- Worker processes utilize all CPU cores
+-建议: Worker数量 = CPU核心数 × 2

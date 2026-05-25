@@ -21,5 +21,5 @@ COPY . .
 # Expose default locust web interface port
 EXPOSE 8089
 
-# Default entry point
-ENTRYPOINT ["locust", "-f", "locustfile.py"]
+# Default entry point - allow override via command
+ENTRYPOINT ["locust"]
